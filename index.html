@@ -1,0 +1,1414 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no">
+<title>Smart Reference Image 3D Reconstruction — Surface Fusion</title>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+  }
+}
+</script>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#121214;color:#e0e0e0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif}
+body{display:flex}
+#app{width:100%;height:100%;display:flex;flex-direction:column}
+#topbar{height:50px;display:flex;align-items:center;gap:10px;padding:0 16px;background:#1a1a1e;border-bottom:1px solid #2d2d35;flex-shrink:0}
+#title{font-weight:700;font-size:13px;letter-spacing:.8px;color:#3b82f6;margin-right:8px;text-transform:uppercase}
+button{background:#26262e;color:#eee;border:1px solid #3f3f4e;border-radius:6px;padding:7px 14px;font-size:12px;font-weight:600;cursor:pointer;transition:all .15s ease}
+button:hover{background:#32323e;border-color:#525266;color:#fff}
+button:disabled{opacity:.4;cursor:default}
+#fileInput,#textureInput,#backFileInput{display:none}
+#workspace{flex:1;min-height:0;display:flex}
+#viewport{flex:1;position:relative;min-width:0}
+#canvas3d{width:100%;height:100%;display:block}
+#side{width:350px;background:#16161a;border-left:1px solid #2a2a32;display:flex;flex-direction:column;overflow-y:auto;flex-shrink:0}
+.section{padding:14px;border-bottom:1px solid #24242c}
+.section-title{font-weight:700;font-size:11px;color:#8888a0;text-transform:uppercase;letter-spacing:.8px;margin-bottom:12px}
+.row{display:flex;gap:8px;align-items:center;margin-bottom:10px}
+.row:last-child{margin-bottom:0}
+label{font-size:12px;color:#aaa;flex:1}
+input[type=number],select{width:140px;background:#202028;color:#eee;border:1px solid #373746;border-radius:5px;padding:6px 8px;font-size:12px}
+input[type=color]{border:1px solid #373746;background:#202028;border-radius:5px;width:40px;height:28px;cursor:pointer;padding:2px}
+input[type=range]{flex:1;accent-color:#3b82f6}
+input[type=checkbox]{accent-color:#3b82f6;width:16px;height:16px;cursor:pointer}
+.val-badge{font-size:11px;color:#60a5fa;width:58px;text-align:right;font-weight:600;font-family:monospace}
+#hint,.fusion-hint{font-size:11px;color:#9090a8;line-height:1.45;margin-top:10px;background:#1c1c24;padding:10px;border-radius:6px;border-left:3px solid #3b82f6}
+#status{position:absolute;left:12px;bottom:12px;background:rgba(18,18,20,.88);padding:8px 14px;border-radius:6px;font-size:12px;color:#ccc;backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.08);max-width:80%}
+.hm{background:#0c0c0e;border:1px solid #282832;border-radius:6px;padding:6px;margin-bottom:8px}
+.hm canvas{width:100%;max-height:120px;object-fit:contain;display:block;background:#000;image-rendering:pixelated}
+#info{font-size:12px;color:#aaa;line-height:1.6}
+.stat-row{display:flex;justify-content:space-between;border-bottom:1px solid #22222a;padding:4px 0}
+.stat-val{color:#eee;font-weight:600}
+#progressBox{display:none;margin-top:10px}
+#progressText{font-size:11px;color:#aaa;margin-bottom:5px}
+#progressBar{height:6px;background:#22222e;border-radius:3px;overflow:hidden}
+#progressFill{height:100%;width:0%;background:#3b82f6;transition:width .15s ease}
+</style>
+</head>
+<body>
+<div id="app">
+<div id="topbar">
+  <div id="title">Smart Ref-Mesh Modeler</div>
+  <button id="openButton">Open Reference Map</button>
+  <button id="openTexButton">Upload Custom Texture</button>
+  <button id="buildButton" disabled>Build Smart 3D Model</button>
+  <button id="exportButton" disabled>Export OBJ</button>
+  <label style="margin-left:auto;display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px"><input id="wireframe" type="checkbox"> Wireframe</label>
+</div>
+<div id="workspace">
+  <div id="viewport">
+    <canvas id="canvas3d"></canvas>
+    <div id="status">Upload a reference image or depth map to start modeling</div>
+  </div>
+  <div id="side">
+    <div class="section">
+      <div class="section-title">Texture & Material Mapping</div>
+      <div class="row"><label>Active Texture</label><select id="texMode"><option value="heatmap" selected>Reference Image</option><option value="custom" disabled>Uploaded Texture</option><option value="none">None (Clay Render)</option></select></div>
+      <div class="row"><label>Side Wall Style</label><select id="sideWallMat"><option value="solid" selected>Solid Dark Color (Clean)</option><option value="stretch">Stretch Texture (Legacy)</option></select></div>
+      <div class="row" id="sideColorRow"><label>Side Wall Color</label><input id="sideColorPicker" type="color" value="#1c1c22"></div>
+      <div class="row"><label>Texture Opacity</label><input id="texOpacity" type="range" min="0" max="100" step="5" value="100"><span id="texVal" class="val-badge">100%</span></div>
+    </div>
+    <div class="section">
+      <div class="section-title">Map Format & Depth Interpretation</div>
+      <div class="row"><label>Map Format</label><select id="mapType"><option value="deepmap" selected>Deep Map (Grayscale)</option><option value="heatmap">Heatmap (Rainbow HSV)</option></select></div>
+      <div class="row"><label>Peak Depth Color</label><select id="depthPolarity"><option value="white_peak" selected>White / Warm (Red) = Peak</option><option value="black_peak">Black / Cool (Blue) = Peak</option></select></div>
+      <div class="row"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:#eee"><input id="invertDepth" type="checkbox"> Invert Depth Hierarchy</label></div>
+      <div class="row"><label>Side Type</label><select id="sideType"><option value="mirror" selected>Mirror (Symmetrical)</option><option value="plain">Plain (Flat Back at Z=0)</option><option value="secondary">Upload Reference Image</option></select></div>
+      <div class="row" id="backRefRow" style="display:none"><label>Back Map File</label><button id="openBackRefButton" style="padding:5px 10px;font-size:11px">Upload Back Image</button></div>
+    </div>
+    <div class="section">
+      <div class="section-title">Shape Dimensions & Edge Beveling</div>
+      <div class="row"><label>Model Size (Max Dim)</label><input id="maxSize" type="number" min="0.1" max="50" step="0.1" value="2.0"></div>
+      <div class="row"><label>Thickness Ratio (% Width)</label><input id="thicknessRatio" type="range" min="1" max="100" step="1" value="10"><span id="thickVal" class="val-badge">10%</span></div>
+      <div class="row"><label>Detail Relief Extrusion</label><input id="extrusionPower" type="range" min="0" max="200" step="5" value="100"><span id="extVal" class="val-badge">100%</span></div>
+      <div class="row"><label>Base Solid Thickness</label><input id="baseThickness" type="range" min="0" max="50" step="1" value="5"><span id="baseVal" class="val-badge">5%</span></div>
+      <div class="row"><label>Edge Pinch Taper (Stitch Width)</label><input id="edgeTaper" type="range" min="0" max="10" step="1" value="4"><span id="taperVal" class="val-badge">4 px</span></div>
+    </div>
+    <div class="section">
+      <div class="section-title">Background Masking & Inpainting</div>
+      <div class="row"><label>Background Mode</label><select id="bgMode"><option value="auto" selected>Auto Color Detect</option><option value="color_key">Manual Color Key</option><option value="alpha_only">PNG Alpha Only</option><option value="none">Entire Canvas</option></select></div>
+      <div class="row" id="bgColorRow"><label>Background Color</label><input id="bgColorPicker" type="color" value="#ffffff"></div>
+      <div class="row" id="bgTolRow"><label>BG Tolerance Range</label><input id="bgCutoff" type="range" min="1" max="200" step="1" value="20"><span id="bgVal" class="val-badge">20</span></div>
+      <div class="row"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:#eee"><input id="fillHoles" type="checkbox"> Auto Fill Internal Mask Holes</label></div>
+      <div class="row"><label>Hole Fill & Bridge Radius</label><input id="holeBridgeRadius" type="range" min="0" max="10" step="1" value="0"><span id="bridgeVal" class="val-badge">0 px</span></div>
+      <div class="row"><label>Background Inpaint Margin</label><input id="inpaintRadius" type="range" min="0" max="15" step="1" value="8"><span id="inpaintVal" class="val-badge">8 px</span></div>
+      <div class="row"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:#eee"><input id="autoNormDepth" type="checkbox" checked> Auto-Normalize Depth Range</label></div>
+    </div>
+    <div class="section">
+      <div class="section-title">Surface Fusion (Topology Decimation)</div>
+      <div class="row"><label>Fusion Radius (Aggressiveness)</label><input id="fusionRadius" type="range" min="0" max="30" step="0.25" value="5"><span id="fusionRadiusVal" class="val-badge">5 px</span></div>
+      <div class="row"><label>Height / Depth Tolerance</label><input id="fusionHeightTolerance" type="range" min="0" max="100" step="1" value="15"><span id="fusionHeightToleranceVal" class="val-badge">15%</span></div>
+      <div class="row"><label>Maximum Slope Difference</label><input id="fusionSlopeTolerance" type="range" min="0" max="90" step="1" value="25"><span id="fusionSlopeToleranceVal" class="val-badge">25°</span></div>
+      <div class="row"><label>Maximum Curvature Difference</label><input id="fusionCurvatureTolerance" type="range" min="0" max="90" step="1" value="30"><span id="fusionCurvatureToleranceVal" class="val-badge">30°</span></div>
+      <div class="row"><label>Minimum Continuity</label><input id="fusionContinuity" type="range" min="0" max="100" step="1" value="55"><span id="fusionContinuityVal" class="val-badge">55%</span></div>
+      <div class="row"><label>Fusion Strength</label><input id="fusionStrength" type="range" min="0" max="100" step="1" value="85"><span id="fusionStrengthVal" class="val-badge">85%</span></div>
+      <div class="row"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;color:#eee"><input id="fusionPreserveDetails" type="checkbox" checked> Preserve Fine Surface Detail</label></div>
+      <div class="fusion-hint"><strong>Topology Decimation:</strong> The entire mesh (front, back, and sides) is fused dynamically. Higher radii and tolerances will aggressively reduce triangle counts on smooth areas while preserving sharp edges. Fusion rebuilds automatically when sliders change.</div>
+    </div>
+    <div class="section">
+      <div class="section-title">Sampling Quality & Anti-Aliasing</div>
+      <div class="row"><label>Sampling Resolution</label>
+      <select id="gridRes">
+        <option value="128">128 × 128 (Fast Draft)</option>
+        <option value="256" selected>256 × 256 (Clean Topology)</option>
+        <option value="384">384 × 384 (Detailed Features)</option>
+        <option value="512">512 × 512 (Ultra Fine)</option>
+        <option value="768">768 × 768 (High Detail) ⚠️ May Lag</option>
+        <option value="1024">1024 × 1024 (Very High Detail) ⚠️ May Lag</option>
+        <option value="1536">1536 × 1536 (Extreme Detail) ⚠️ Can Lag Heavily</option>
+        <option value="2048">2048 × 2048 (Maximum Detail) ⚠️ Can Lag Severely</option>
+        <option value="3072">3072 × 3072 (Insane Detail) ⚠️ Very Heavy</option>
+        <option value="4096">4096 × 4096 (Ultra Maximum) ⚠️ Extremely Heavy</option>
+        <option value="6144">6144 × 6144 (Extreme Resolution) ⚠️ Severe Performance Impact</option>
+        <option value="8192">8192 × 8192 (Massive Resolution) ⚠️ Requires High-End Hardware</option>
+        <option value="12288">12288 × 12288 (Extreme Maximum) ⚠️ Very High Memory Usage</option>
+      </select>
+      </div>
+      <div class="row"><label>Anti-Aliasing (Smoothing)</label><input id="antiAliasing" type="range" min="0" max="50" step="1" value="2"><span id="aaVal" class="val-badge">2 px</span></div>
+      <div class="row"><label>Volume Profile</label><select id="volumeProfile"><option value="loft" selected>Linear Loft (Accurate Height)</option><option value="pillow">Soft Pillow (Smooth Dome)</option><option value="curved">Curved Extrusion (Sharp Cut)</option><option value="flat">Flat Sheet (Bas-Relief)</option></select></div>
+      <div class="row"><label>Edge Sharpness</label><input id="edgeSharpness" type="range" min="0" max="10" step="1" value="7"><span id="edgeVal" class="val-badge">7/10</span></div>
+      <div class="row"><label>Feature Denoise</label><input id="denoisePasses" type="range" min="0" max="5" step="1" value="1"><span id="denoiseVal" class="val-badge">1 Pass</span></div>
+      <div id="hint"><strong>Background is removed:</strong> pixels classified as background are never converted into mesh vertices.</div>
+      <div id="progressBox"><div id="progressText">Processing...</div><div id="progressBar"><div id="progressFill"></div></div></div>
+    </div>
+    <div class="section">
+      <div class="section-title">Front Reference Canvas</div>
+      <div class="hm"><canvas id="hmPreview"></canvas></div>
+      <div id="backCanvasBox" style="display:none"><div class="section-title" style="margin-top:10px">Back Reference Canvas</div><div class="hm"><canvas id="backHmPreview"></canvas></div></div>
+      <div class="section-title" style="margin-top:10px">Custom Texture Canvas</div>
+      <div class="hm"><canvas id="texPreview"></canvas></div>
+    </div>
+    <div class="section"><div class="section-title">Mesh Statistics</div><div id="info">No model built.</div></div>
+  </div>
+</div>
+</div>
+<input id="fileInput" type="file" accept="image/png,image/jpeg,image/webp,*">
+<input id="textureInput" type="file" accept="image/png,image/jpeg,image/webp,*">
+<input id="backFileInput" type="file" accept="image/png,image/jpeg,image/webp,*">
+<script id="workerScript" type="text/template">
+self.onmessage = function(e) {
+  const {
+    pixels, backPixels, srcW, srcH, backW, backH, gridMaxRes, modelSize,
+    thicknessRatio, extrusionPower, baseThickness, edgeTaper, bgCutoff, bgTargetColor, bgMode,
+    fillHoles, holeBridgeRadius, inpaintRadius, antiAliasing, denoisePasses, edgeSharpness, volumeProfile,
+    mapType, depthPolarity, invertDepth, sideType, autoNormDepth,
+    fusionRadius, fusionHeightTolerance, fusionSlopeTolerance, fusionCurvatureTolerance,
+    fusionContinuity, fusionStrength, fusionPreserveDetails
+  } = e.data;
+
+  let targetW = srcW;
+  let targetH = srcH;
+
+  if (Math.max(srcW, srcH) > gridMaxRes) {
+    if (srcW >= srcH) {
+      targetW = gridMaxRes;
+      targetH = Math.max(16, Math.round(srcH / srcW * gridMaxRes));
+    } else {
+      targetH = gridMaxRes;
+      targetW = Math.max(16, Math.round(srcW / srcH * gridMaxRes));
+    }
+  }
+
+  const frontRawDepth = new Float32Array(targetW * targetH);
+  const frontMask = new Uint8Array(targetW * targetH);
+  const frontInpaintedPixels = new Uint8ClampedArray(pixels);
+
+  processImageMap(
+    pixels, frontInpaintedPixels, srcW, srcH, targetW, targetH,
+    frontRawDepth, frontMask, bgTargetColor, bgCutoff, bgMode,
+    fillHoles, holeBridgeRadius, inpaintRadius,
+    mapType, depthPolarity, invertDepth, autoNormDepth
+  );
+
+  if (antiAliasing > 0) smoothDepthEdges(frontRawDepth, frontMask, targetW, targetH, antiAliasing);
+
+  const edgeDistMap = computeEdgeDistanceMap(frontMask, targetW, targetH);
+  let frontDepth = frontRawDepth;
+  const sharpFactor = edgeSharpness / 10;
+
+  for (let p = 0; p < denoisePasses; p++) {
+    frontDepth = edgeAwareBilateralFilter(frontDepth, frontMask, targetW, targetH, sharpFactor);
+  }
+
+  for (let i = 0; i < frontDepth.length; i++) {
+    if (frontMask[i]) frontDepth[i] = applyVolumeProfile(frontDepth[i], volumeProfile);
+  }
+
+  let backDepth = null;
+  let backMask = null;
+  let backEdgeDistMap = null;
+
+  if (sideType === 'secondary' && backPixels) {
+    const backRawDepth = new Float32Array(targetW * targetH);
+    backMask = new Uint8Array(targetW * targetH);
+    const backInpaintedPixels = new Uint8ClampedArray(backPixels);
+
+    processImageMap(
+      backPixels, backInpaintedPixels, backW, backH, targetW, targetH,
+      backRawDepth, backMask, bgTargetColor, bgCutoff, bgMode,
+      fillHoles, holeBridgeRadius, inpaintRadius,
+      mapType, depthPolarity, invertDepth, autoNormDepth
+    );
+
+    if (antiAliasing > 0) smoothDepthEdges(backRawDepth, backMask, targetW, targetH, antiAliasing);
+    backEdgeDistMap = computeEdgeDistanceMap(backMask, targetW, targetH);
+    backDepth = backRawDepth;
+
+    for (let p = 0; p < denoisePasses; p++) {
+      backDepth = edgeAwareBilateralFilter(backDepth, backMask, targetW, targetH, sharpFactor);
+    }
+
+    for (let i = 0; i < backDepth.length; i++) {
+      if (backMask[i]) backDepth[i] = applyVolumeProfile(backDepth[i], volumeProfile);
+    }
+  }
+
+  let modelWidth;
+  let modelHeight;
+
+  if (targetW >= targetH) {
+    modelWidth = modelSize;
+    modelHeight = modelSize * targetH / targetW;
+  } else {
+    modelHeight = modelSize;
+    modelWidth = modelSize * targetW / targetH;
+  }
+
+  const maxThicknessUnits = modelWidth * (thicknessRatio / 100);
+  const baseOffsetUnits = maxThicknessUnits * (baseThickness / 100);
+  const detailReliefUnits = maxThicknessUnits * (extrusionPower / 100) * 0.5;
+  const seamHalfThickness = Math.max(modelWidth * 0.00035, maxThicknessUnits * 0.015);
+  const vertCap = targetW * targetH * 2;
+  const positions = new Float32Array(vertCap * 3);
+  const uvs = new Float32Array(vertCap * 2);
+  const gridVertMap = new Int32Array(targetW * targetH).fill(-1);
+  let vCount = 0;
+
+  function taperFactor(d, t) {
+    if (t <= 0) return 1;
+    if (d <= 1) return 0;
+    if (d >= t) return 1;
+    const n = (d - 1) / (t - 1);
+    return Math.sin(Math.max(0, Math.min(1, n)) * Math.PI * 0.5);
+  }
+
+  for (let y = 0; y < targetH; y++) {
+    for (let x = 0; x < targetW; x++) {
+      const idx = y * targetW + x;
+      const hasFront = frontMask[idx] === 1;
+      const hasBack = sideType === 'secondary' && backMask ? backMask[idx] === 1 : hasFront;
+      if (!hasFront && !hasBack) continue;
+
+      const u = targetW > 1 ? x / (targetW - 1) : 0.5;
+      const v = targetH > 1 ? 1 - y / (targetH - 1) : 0.5;
+      const posX = (u - 0.5) * modelWidth;
+      const posY = (v - 0.5) * modelHeight;
+      const distFront = edgeDistMap ? edgeDistMap[idx] : 99999;
+      const frontTaperFactor = edgeTaper > 0 ? taperFactor(distFront, edgeTaper) : 1;
+      let zFront = hasFront ? (baseOffsetUnits + frontDepth[idx] * detailReliefUnits) * frontTaperFactor : 0;
+      let zBack = 0;
+
+      if (sideType === 'mirror') {
+        zBack = -zFront;
+      } else if (sideType === 'plain') {
+        zBack = 0;
+      } else if (sideType === 'secondary' && hasBack) {
+        const distBack = backEdgeDistMap ? backEdgeDistMap[idx] : 99999;
+        const backTaperFactor = edgeTaper > 0 ? taperFactor(distBack, edgeTaper) : 1;
+        zBack = -(baseOffsetUnits + backDepth[idx] * detailReliefUnits) * backTaperFactor;
+      }
+
+      if (edgeTaper > 0) {
+        const frontBoundary = distFront <= 1;
+        const backBoundary = sideType === 'secondary' && backEdgeDistMap ? backEdgeDistMap[idx] <= 1 : frontBoundary;
+        if (frontBoundary) zFront = Math.max(zFront, seamHalfThickness);
+        if (backBoundary) zBack = Math.min(zBack, -seamHalfThickness);
+      }
+
+      const fIdx = vCount;
+      gridVertMap[idx] = fIdx;
+      positions[fIdx * 3] = posX;
+      positions[fIdx * 3 + 1] = posY;
+      positions[fIdx * 3 + 2] = zFront;
+      uvs[fIdx * 2] = u;
+      uvs[fIdx * 2 + 1] = v;
+
+      positions[(fIdx + 1) * 3] = posX;
+      positions[(fIdx + 1) * 3 + 1] = posY;
+      positions[(fIdx + 1) * 3 + 2] = zBack;
+      uvs[(fIdx + 1) * 2] = u;
+      uvs[(fIdx + 1) * 2 + 1] = v;
+      vCount += 2;
+    }
+  }
+
+  const frontIndices = [];
+  const sideIndices = [];
+  const getF = idx => idx >= 0 && idx < gridVertMap.length ? gridVertMap[idx] : -1;
+  const getB = idx => {
+    const f = getF(idx);
+    return f >= 0 ? f + 1 : -1;
+  };
+
+  function addSideQuad(a, b, c, d) {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    sideIndices.push(a, b, c, b, d, c);
+  }
+
+  for (let y = 0; y < targetH - 1; y++) {
+    for (let x = 0; x < targetW - 1; x++) {
+      const a = getF(y * targetW + x);
+      const b = getF(y * targetW + x + 1);
+      const c = getF((y + 1) * targetW + x);
+      const d = getF((y + 1) * targetW + x + 1);
+
+      if (a >= 0 && b >= 0 && c >= 0 && d >= 0) {
+        frontIndices.push(a, c, b, b, c, d);
+        frontIndices.push(getB(y * targetW + x), getB(y * targetW + x + 1), getB((y + 1) * targetW + x));
+        frontIndices.push(getB(y * targetW + x + 1), getB((y + 1) * targetW + x + 1), getB((y + 1) * targetW + x));
+      }
+    }
+  }
+
+  for (let y = 0; y < targetH; y++) {
+    for (let x = 0; x < targetW; x++) {
+      const idx = y * targetW + x;
+      if (getF(idx) < 0) continue;
+
+      if (x < targetW - 1 && getF(y * targetW + x + 1) >= 0) {
+        const r = y * targetW + x + 1;
+        const up = y > 0 && getF((y - 1) * targetW + x) >= 0 && getF((y - 1) * targetW + x + 1) >= 0;
+        const down = y < targetH - 1 && getF((y + 1) * targetW + x) >= 0 && getF((y + 1) * targetW + x + 1) >= 0;
+        if (up !== down || (!up && !down)) addSideQuad(getF(idx), getF(r), getB(idx), getB(r));
+      }
+
+      if (y < targetH - 1 && getF((y + 1) * targetW + x) >= 0) {
+        const d = (y + 1) * targetW + x;
+        const left = x > 0 && getF(y * targetW + x - 1) >= 0 && getF((y + 1) * targetW + x - 1) >= 0;
+        const right = x < targetW - 1 && getF(y * targetW + x + 1) >= 0 && getF((y + 1) * targetW + x + 1) >= 0;
+        if (left !== right || (!left && !right)) addSideQuad(getF(idx), getF(d), getB(idx), getB(d));
+      }
+    }
+  }
+
+  let finalPositions = positions.slice(0, vCount * 3);
+  let finalUVs = uvs.slice(0, vCount * 2);
+
+  let finalFrontIndices = new Uint32Array(frontIndices);
+  let finalSideIndices = new Uint32Array(sideIndices);
+  let fusionStats = { connections: 0, bridgeFaces: 0, frontConnections: 0, backConnections: 0 };
+
+  if (fusionRadius > 0 && fusionContinuity > 0) {
+    const fused = surfaceFuse(
+      finalPositions, finalUVs, frontIndices, sideIndices, targetW, targetH,
+      modelWidth, modelHeight, maxThicknessUnits,
+      fusionRadius, fusionHeightTolerance, fusionSlopeTolerance,
+      fusionCurvatureTolerance, fusionContinuity, fusionStrength,
+      fusionPreserveDetails
+    );
+    finalPositions = fused.positions;
+    finalUVs = fused.uvs;
+    finalFrontIndices = fused.frontIndices;
+    finalSideIndices = fused.sideIndices;
+    fusionStats = fused.stats;
+  }
+
+  self.postMessage({
+    positions: finalPositions,
+    uvs: finalUVs,
+    frontIndices: finalFrontIndices,
+    sideIndices: finalSideIndices,
+    inpaintedPixels: frontInpaintedPixels,
+    vertCount: finalPositions.length / 3,
+    triCount: (finalFrontIndices.length + finalSideIndices.length) / 3,
+    gridW: targetW,
+    gridH: targetH,
+    fusionStats
+  }, [
+    finalPositions.buffer,
+    finalUVs.buffer,
+    finalFrontIndices.buffer,
+    finalSideIndices.buffer,
+    frontInpaintedPixels.buffer
+  ]);
+};
+
+function surfaceFuse(
+  positions, uvs, frontIndices, sideIndices, w, h, modelWidth, modelHeight, depthScale,
+  radiusPx, heightTolPct, slopeTolDeg, curvatureTolDeg, continuityPct,
+  strengthPct, preserveDetails
+) {
+  const vertexCount = positions.length / 3;
+  
+  // Combine ALL indices to evaluate overall structural continuity
+  const totalLength = frontIndices.length + sideIndices.length;
+  const surfaceIndices = new Uint32Array(totalLength);
+  surfaceIndices.set(frontIndices, 0);
+  surfaceIndices.set(sideIndices, frontIndices.length);
+
+  const trianglesBefore = surfaceIndices.length / 3;
+  const pxWorld = Math.max(
+    modelWidth / Math.max(1, w - 1),
+    modelHeight / Math.max(1, h - 1)
+  );
+  const radiusWorld = Math.max(0, radiusPx) * pxWorld;
+  const heightTolerance = Math.max(1e-8, depthScale * Math.max(0, heightTolPct) / 100);
+  const slopeTolerance = Math.max(1e-8, slopeTolDeg * Math.PI / 180);
+  const curvatureTolerance = Math.max(1e-8, curvatureTolDeg * Math.PI / 180);
+  const continuityThreshold = Math.max(0, Math.min(1, continuityPct / 100));
+  const strength = Math.max(0, Math.min(1, strengthPct / 100));
+
+  if (vertexCount < 4 || radiusWorld <= 0 || continuityThreshold >= 1 && strength <= 0) {
+    return {
+      positions, uvs, frontIndices: new Uint32Array(frontIndices), sideIndices: new Uint32Array(sideIndices),
+      stats: {
+        connections: 0, frontConnections: 0, backConnections: 0,
+        verticesBefore: vertexCount, verticesAfter: vertexCount, verticesFused: 0,
+        trianglesBefore, trianglesAfter: trianglesBefore
+      }
+    };
+  }
+
+  const nx = new Float64Array(vertexCount);
+  const ny = new Float64Array(vertexCount);
+  const nz = new Float64Array(vertexCount);
+  const normalCount = new Uint16Array(vertexCount);
+  const neighbors = Array.from({ length: vertexCount }, () => []);
+  const edgeSet = new Set();
+  const boundary = new Uint8Array(vertexCount);
+
+  function edgeKey(a, b) {
+    return a < b ? a + ':' + b : b + ':' + a;
+  }
+
+  function faceNormal(a, b, c) {
+    const ax = positions[a * 3]; const ay = positions[a * 3 + 1]; const az = positions[a * 3 + 2];
+    const bx = positions[b * 3]; const by = positions[b * 3 + 1]; const bz = positions[b * 3 + 2];
+    const cx = positions[c * 3]; const cy = positions[c * 3 + 1]; const cz = positions[c * 3 + 2];
+    const ux = bx - ax; const uy = by - ay; const uz = bz - az;
+    const vx = cx - ax; const vy = cy - ay; const vz = cz - az;
+    const rx = uy * vz - uz * vy;
+    const ry = uz * vx - ux * vz;
+    const rz = ux * vy - uy * vx;
+    const len = Math.hypot(rx, ry, rz) || 1;
+    return [rx / len, ry / len, rz / len];
+  }
+
+  for (let i = 0; i < surfaceIndices.length; i += 3) {
+    const a = surfaceIndices[i]; const b = surfaceIndices[i + 1]; const c = surfaceIndices[i + 2];
+    if (a === b || b === c || a === c) continue;
+    const n = faceNormal(a, b, c);
+    nx[a] += n[0]; ny[a] += n[1]; nz[a] += n[2]; normalCount[a]++;
+    nx[b] += n[0]; ny[b] += n[1]; nz[b] += n[2]; normalCount[b]++;
+    nx[c] += n[0]; ny[c] += n[1]; nz[c] += n[2]; normalCount[c]++;
+    neighbors[a].push(b, c); neighbors[b].push(a, c); neighbors[c].push(a, b);
+    edgeSet.add(edgeKey(a, b)); edgeSet.add(edgeKey(b, c)); edgeSet.add(edgeKey(c, a));
+  }
+
+  for (let i = 0; i < vertexCount; i++) {
+    const len = Math.hypot(nx[i], ny[i], nz[i]) || 1;
+    nx[i] /= len; ny[i] /= len; nz[i] /= len;
+  }
+
+  const edgeUse = new Map();
+  for (let i = 0; i < surfaceIndices.length; i += 3) {
+    const a = surfaceIndices[i]; const b = surfaceIndices[i + 1]; const c = surfaceIndices[i + 2];
+    if (a === b || b === c || a === c) continue;
+    const e1 = edgeKey(a, b); const e2 = edgeKey(b, c); const e3 = edgeKey(c, a);
+    edgeUse.set(e1, (edgeUse.get(e1) || 0) + 1);
+    edgeUse.set(e2, (edgeUse.get(e2) || 0) + 1);
+    edgeUse.set(e3, (edgeUse.get(e3) || 0) + 1);
+  }
+
+  for (const [key, count] of edgeUse) {
+    if (count !== 2) {
+      const split = key.indexOf(':');
+      boundary[Number(key.slice(0, split))] = 1;
+      boundary[Number(key.slice(split + 1))] = 1;
+    }
+  }
+
+  const slope = new Float64Array(vertexCount);
+  const curvature = new Float64Array(vertexCount);
+  const roughness = new Float64Array(vertexCount);
+
+  for (let i = 0; i < vertexCount; i++) {
+    slope[i] = Math.atan2(Math.hypot(nx[i], ny[i]), Math.abs(nz[i]) + 1e-9);
+    let curveSum = 0; let roughSum = 0; let count = 0;
+    for (const n of neighbors[i]) {
+      const dot = Math.max(-1, Math.min(1, nx[i] * nx[n] + ny[i] * ny[n] + nz[i] * nz[n]));
+      curveSum += Math.acos(dot);
+      roughSum += Math.abs(positions[i * 3 + 2] - positions[n * 3 + 2]);
+      count++;
+    }
+    if (count) { curvature[i] = curveSum / count; roughness[i] = roughSum / count; }
+  }
+
+  const parent = new Int32Array(vertexCount);
+  const groupSize = new Uint16Array(vertexCount);
+  const sumX = new Float64Array(vertexCount); const sumY = new Float64Array(vertexCount); const sumZ = new Float64Array(vertexCount);
+  const sumU = new Float64Array(vertexCount); const sumV = new Float64Array(vertexCount);
+
+  for (let i = 0; i < vertexCount; i++) {
+    parent[i] = i; groupSize[i] = 1;
+    sumX[i] = positions[i * 3]; sumY[i] = positions[i * 3 + 1]; sumZ[i] = positions[i * 3 + 2];
+    sumU[i] = uvs[i * 2]; sumV[i] = uvs[i * 2 + 1];
+  }
+
+  function find(a) {
+    let r = a; while (parent[r] !== r) r = parent[r];
+    while (parent[a] !== a) { const next = parent[a]; parent[a] = r; a = next; }
+    return r;
+  }
+
+  function union(a, b) {
+    let ra = find(a); let rb = find(b);
+    if (ra === rb || boundary[ra] || boundary[rb]) return -1;
+    if (groupSize[ra] < groupSize[rb]) { const t = ra; ra = rb; rb = t; }
+
+    const maxGroup = Math.max(4, Math.floor(2 + (radiusPx * radiusPx) * (0.3 + strength * 1.5)));
+    if (groupSize[ra] + groupSize[rb] > maxGroup) return -1;
+
+    parent[rb] = ra; groupSize[ra] += groupSize[rb];
+    sumX[ra] += sumX[rb]; sumY[ra] += sumY[rb]; sumZ[ra] += sumZ[rb]; sumU[ra] += sumU[rb]; sumV[ra] += sumV[rb];
+    return ra;
+  }
+
+  const edgeCandidates = [];
+
+  for (const key of edgeSet) {
+    const split = key.indexOf(':');
+    const a = Number(key.slice(0, split)); const b = Number(key.slice(split + 1));
+    if (boundary[a] || boundary[b]) continue;
+
+    const ax = positions[a * 3]; const ay = positions[a * 3 + 1]; const az = positions[a * 3 + 2];
+    const bx = positions[b * 3]; const by = positions[b * 3 + 1]; const bz = positions[b * 3 + 2];
+    const dx = bx - ax; const dy = by - ay; const dz = bz - az;
+    const edgeLength = Math.hypot(dx, dy, dz);
+    if (edgeLength > radiusWorld) continue;
+
+    const heightDiff = Math.abs(dz);
+    if (heightDiff > heightTolerance) continue;
+
+    const dot = Math.max(-1, Math.min(1, nx[a] * nx[b] + ny[a] * ny[b] + nz[a] * nz[b]));
+    const normalAngle = Math.acos(dot);
+    if (normalAngle > slopeTolerance) continue;
+
+    const slopeDiff = Math.abs(slope[a] - slope[b]);
+    if (slopeDiff > slopeTolerance) continue;
+
+    const curvatureDiff = Math.abs(curvature[a] - curvature[b]);
+    if (curvatureDiff > curvatureTolerance) continue;
+
+    const localSlope = Math.atan2(heightDiff, Math.max(edgeLength, pxWorld * 0.25));
+    const meanSlope = (slope[a] + slope[b]) * 0.5;
+    const localSlopeDiff = Math.abs(localSlope - meanSlope);
+    if (localSlopeDiff > slopeTolerance * 1.5) continue;
+
+    const uvDistance = Math.hypot(uvs[a * 2] - uvs[b * 2], uvs[a * 2 + 1] - uvs[b * 2 + 1]);
+    const uvLimit = Math.max(1 / Math.max(w, h), radiusPx / Math.max(w, h));
+    if (preserveDetails && uvDistance > uvLimit) continue;
+
+    const detailLimit = preserveDetails ? Math.max(pxWorld * 0.75, heightTolerance * 0.7) : Infinity;
+    if (preserveDetails && Math.max(roughness[a], roughness[b]) > detailLimit) continue;
+
+    const distanceScore = 1.0 - Math.min(1.0, edgeLength / Math.max(radiusWorld, pxWorld * 1.5, 1e-9));
+    const heightScore = 1 - heightDiff / Math.max(heightTolerance, 1e-9);
+    const normalScore = 1 - normalAngle / Math.max(slopeTolerance, 1e-9);
+    const slopeScore = 1 - slopeDiff / Math.max(slopeTolerance, 1e-9);
+    const curvatureScore = 1 - curvatureDiff / Math.max(curvatureTolerance, 1e-9);
+    const bridgeScore = 1 - localSlopeDiff / Math.max(slopeTolerance * 1.5, 1e-9);
+    const uvScore = preserveDetails ? 1 - uvDistance / Math.max(uvLimit, 1e-9) : 1;
+
+    const score = distanceScore * 0.12 + heightScore * 0.18 + normalScore * 0.20 + slopeScore * 0.18 +
+                  curvatureScore * 0.12 + bridgeScore * 0.13 + uvScore * 0.07;
+
+    if (score < continuityThreshold) continue;
+    edgeCandidates.push({ a, b, score });
+  }
+
+  edgeCandidates.sort((a, b) => b.score - a.score);
+
+  let connections = 0; let frontConnections = 0; let backConnections = 0;
+
+  for (const candidate of edgeCandidates) {
+    const ra = find(candidate.a); const rb = find(candidate.b);
+    if (ra === rb) continue;
+    const wa = Math.max(0.1, strength * candidate.score);
+    if (wa <= 0) continue;
+    const root = union(ra, rb);
+    if (root < 0) continue;
+
+    connections++;
+    if ((candidate.a & 1) === 0) frontConnections++; else backConnections++;
+  }
+
+  if (!connections) {
+    return {
+      positions, uvs, frontIndices: new Uint32Array(frontIndices), sideIndices: new Uint32Array(sideIndices),
+      stats: {
+        connections: 0, frontConnections: 0, backConnections: 0,
+        verticesBefore: vertexCount, verticesAfter: vertexCount, verticesFused: 0,
+        trianglesBefore, trianglesAfter: trianglesBefore
+      }
+    };
+  }
+
+  const roots = new Map();
+  for (let i = 0; i < vertexCount; i++) {
+    const root = find(i);
+    if (!roots.has(root)) roots.set(root, []);
+    roots.get(root).push(i);
+  }
+
+  const rootToNew = new Map(); let nextIndex = 0;
+  for (const root of roots.keys()) rootToNew.set(root, nextIndex++);
+
+  const newPositions = new Float32Array(roots.size * 3);
+  const newUVs = new Float32Array(roots.size * 2);
+
+  for (const [root, index] of rootToNew) {
+    const count = groupSize[find(root)];
+    const inv = 1 / Math.max(1, count);
+    newPositions[index * 3] = sumX[root] * inv;
+    newPositions[index * 3 + 1] = sumY[root] * inv;
+    newPositions[index * 3 + 2] = sumZ[root] * inv;
+    newUVs[index * 2] = sumU[root] * inv;
+    newUVs[index * 2 + 1] = sumV[root] * inv;
+  }
+
+  // Preserve front and side boundaries by remapping them independently 
+  const newFront = [];
+  for (let i = 0; i < frontIndices.length; i += 3) {
+    const a = rootToNew.get(find(frontIndices[i]));
+    const b = rootToNew.get(find(frontIndices[i + 1]));
+    const c = rootToNew.get(find(frontIndices[i + 2]));
+    if (a !== b && b !== c && a !== c) newFront.push(a, b, c);
+  }
+  
+  const newSide = [];
+  for (let i = 0; i < sideIndices.length; i += 3) {
+    const a = rootToNew.get(find(sideIndices[i]));
+    const b = rootToNew.get(find(sideIndices[i + 1]));
+    const c = rootToNew.get(find(sideIndices[i + 2]));
+    if (a !== b && b !== c && a !== c) newSide.push(a, b, c);
+  }
+
+  return {
+    positions: newPositions, uvs: newUVs, 
+    frontIndices: new Uint32Array(newFront), 
+    sideIndices: new Uint32Array(newSide),
+    stats: {
+      connections, frontConnections, backConnections,
+      verticesBefore: vertexCount, verticesAfter: newPositions.length / 3, verticesFused: vertexCount - newPositions.length / 3,
+      trianglesBefore, trianglesAfter: (newFront.length + newSide.length) / 3
+    }
+  };
+}
+
+function processImageMap(pixels, inpaintedPixels, srcW, srcH, targetW, targetH, rawDepth, mask, bgTargetColor, bgCutoff, bgMode, fillHoles, holeBridgeRadius, inpaintRadius, mapType, depthPolarity, invertDepth, autoNormDepth) {
+  let minD = 1; let maxD = 0;
+  for (let y = 0; y < targetH; y++) {
+    const srcY = Math.min(Math.floor(y / targetH * srcH), srcH - 1);
+    for (let x = 0; x < targetW; x++) {
+      const srcX = Math.min(Math.floor(x / targetW * srcW), srcW - 1);
+      const srcIdx = (srcY * srcW + srcX) * 4;
+      const r = pixels[srcIdx]; const g = pixels[srcIdx + 1]; const b = pixels[srcIdx + 2]; const a = pixels[srcIdx + 3];
+      let isBg = false;
+      if (bgMode === 'none') { isBg = false; }
+      else if (bgMode === 'alpha_only') { isBg = a < 128; }
+      else {
+        const colorDist = Math.max(Math.abs(r - bgTargetColor.r), Math.abs(g - bgTargetColor.g), Math.abs(b - bgTargetColor.b));
+        isBg = a < 20 || colorDist <= bgCutoff;
+      }
+
+      const idx = y * targetW + x;
+      if (isBg) { mask[idx] = 0; rawDepth[idx] = 0; }
+      else {
+        mask[idx] = 1;
+        let d = perceptDepth(r, g, b, mapType, depthPolarity);
+        if (invertDepth) d = 1 - d;
+        rawDepth[idx] = d;
+        if (d < minD) minD = d;
+        if (d > maxD) maxD = d;
+      }
+    }
+  }
+
+  if (holeBridgeRadius > 0) bridgeNarrowMaskGaps(mask, rawDepth, targetW, targetH, holeBridgeRadius);
+  if (fillHoles) fillAndInpaintInternalHoles(mask, rawDepth, inpaintedPixels, srcW, srcH, targetW, targetH, holeBridgeRadius);
+  if (inpaintRadius > 0) dilateInpaintTexture(inpaintedPixels, srcW, srcH, inpaintRadius);
+
+  if (autoNormDepth && maxD > minD) {
+    const range = maxD - minD;
+    for (let i = 0; i < rawDepth.length; i++) {
+      if (mask[i]) rawDepth[i] = (rawDepth[i] - minD) / range;
+    }
+  }
+}
+
+function bridgeNarrowMaskGaps(mask, depth, w, h, radius) {
+  const maxR = Math.max(1, Math.min(10, radius));
+  for (let pass = 0; pass < maxR; pass++) {
+    const next = new Uint8Array(mask);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = y * w + x;
+        if (mask[idx]) continue;
+        let left = false, right = false, up = false, down = false;
+        for (let d = 1; d <= maxR; d++) { if (x - d >= 0 && mask[y * w + x - d]) { left = true; break; } }
+        for (let d = 1; d <= maxR; d++) { if (x + d < w && mask[y * w + x + d]) { right = true; break; } }
+        for (let d = 1; d <= maxR; d++) { if (y - d >= 0 && mask[(y - d) * w + x]) { up = true; break; } }
+        for (let d = 1; d <= maxR; d++) { if (y + d < h && mask[(y + d) * w + x]) { down = true; break; } }
+
+        if (!((left && right) || (up && down))) continue;
+        next[idx] = 1; let sum = 0; let count = 0;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx; const ny = y + dy;
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+            const n = ny * w + nx;
+            if (mask[n]) { sum += depth[n]; count++; }
+          }
+        }
+        depth[idx] = count ? sum / count : 0.5;
+      }
+    }
+    mask.set(next);
+  }
+}
+
+function computeEdgeDistanceMap(mask, w, h) {
+  const dist = new Float32Array(w * h).fill(99999);
+  const queue = new Int32Array(w * h);
+  let head = 0; let tail = 0;
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = y * w + x;
+      if (mask[idx] === 0) { dist[idx] = 0; queue[tail++] = idx; }
+      else if (x === 0 || x === w - 1 || y === 0 || y === h - 1) { dist[idx] = 1; queue[tail++] = idx; }
+    }
+  }
+
+  while (head < tail) {
+    const current = queue[head++];
+    const x = current % w; const y = Math.floor(current / w); const d = dist[current];
+    if (y > 0) { const n = (y - 1) * w + x; if (dist[n] > d + 1) { dist[n] = d + 1; queue[tail++] = n; } }
+    if (y < h - 1) { const n = (y + 1) * w + x; if (dist[n] > d + 1) { dist[n] = d + 1; queue[tail++] = n; } }
+    if (x > 0) { const n = y * w + x - 1; if (dist[n] > d + 1) { dist[n] = d + 1; queue[tail++] = n; } }
+    if (x < w - 1) { const n = y * w + x + 1; if (dist[n] > d + 1) { dist[n] = d + 1; queue[tail++] = n; } }
+  }
+  return dist;
+}
+
+function dilateInpaintTexture(pixels, w, h, radius) {
+  const temp = new Uint8ClampedArray(pixels);
+  for (let pass = 0; pass < radius; pass++) {
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const isEmpty = temp[idx + 3] === 0 || (temp[idx] === 0 && temp[idx + 1] === 0 && temp[idx + 2] === 0);
+        if (!isEmpty) continue;
+        let r = 0, g = 0, b = 0, count = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx; const ny = y + dy;
+            if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
+              const n = (ny * w + nx) * 4;
+              if (temp[n + 3] > 0 && !(temp[n] === 0 && temp[n + 1] === 0 && temp[n + 2] === 0)) {
+                r += temp[n]; g += temp[n + 1]; b += temp[n + 2]; count++;
+              }
+            }
+          }
+        }
+        if (count) {
+          pixels[idx] = Math.round(r / count); pixels[idx + 1] = Math.round(g / count);
+          pixels[idx + 2] = Math.round(b / count); pixels[idx + 3] = 255;
+        }
+      }
+    }
+    temp.set(pixels);
+  }
+}
+
+function fillAndInpaintInternalHoles(mask, depth, pixels, srcW, srcH, w, h, bridgeRadius) {
+  if (bridgeRadius > 0) bridgeNarrowMaskGaps(mask, depth, w, h, bridgeRadius);
+  const visited = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  let head = 0; let tail = 0;
+
+  function push(idx) {
+    if (idx >= 0 && idx < w * h && mask[idx] === 0 && visited[idx] === 0) {
+      visited[idx] = 1; queue[tail++] = idx;
+    }
+  }
+
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const x = idx % w; const y = Math.floor(idx / w);
+    if (y > 0) push((y - 1) * w + x); if (y < h - 1) push((y + 1) * w + x);
+    if (x > 0) push(y * w + x - 1); if (x < w - 1) push(y * w + x + 1);
+  }
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = y * w + x;
+      if (mask[idx] || visited[idx]) continue;
+      mask[idx] = 1;
+      let depthSum = 0; let depthCount = 0;
+      let r = 0, g = 0, b = 0, colorCount = 0;
+
+      for (let dy = -4; dy <= 4; dy++) {
+        for (let dx = -4; dx <= 4; dx++) {
+          const nx = x + dx; const ny = y + dy;
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const n = ny * w + nx;
+          if (!mask[n] || visited[n]) continue;
+          depthSum += depth[n]; depthCount++;
+          const srcY = Math.min(Math.floor(ny / h * srcH), srcH - 1);
+          const srcX = Math.min(Math.floor(nx / w * srcW), srcW - 1);
+          const p = (srcY * srcW + srcX) * 4;
+          r += pixels[p]; g += pixels[p + 1]; b += pixels[p + 2]; colorCount++;
+        }
+      }
+
+      depth[idx] = depthCount ? depthSum / depthCount : 0.5;
+      if (colorCount) {
+        const srcY = Math.min(Math.floor(y / h * srcH), srcH - 1);
+        const srcX = Math.min(Math.floor(x / w * srcW), srcW - 1);
+        const p = (srcY * srcW + srcX) * 4;
+        pixels[p] = Math.round(r / colorCount); pixels[p + 1] = Math.round(g / colorCount);
+        pixels[p + 2] = Math.round(b / colorCount); pixels[p + 3] = 255;
+      }
+    }
+  }
+}
+
+function smoothDepthEdges(depth, mask, w, h, aaPx) {
+  const smoothed = new Float32Array(depth);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = y * w + x;
+      if (!mask[idx]) continue;
+      let isEdge = false;
+      for (let dy = -1; dy <= 1 && !isEdge; dy++) {
+        for (let dx = -1; dx <= 1 && !isEdge; dx++) {
+          const nx = x + dx; const ny = y + dy;
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h || !mask[ny * w + nx]) isEdge = true;
+        }
+      }
+      if (!isEdge || aaPx <= 0) continue;
+      let sum = 0; let count = 0;
+      for (let dy = -aaPx; dy <= aaPx; dy++) {
+        for (let dx = -aaPx; dx <= aaPx; dx++) {
+          const nx = x + dx; const ny = y + dy;
+          if (nx >= 0 && nx < w && ny >= 0 && ny < h && mask[ny * w + nx]) {
+            sum += depth[ny * w + nx]; count++;
+          }
+        }
+      }
+      smoothed[idx] = count ? sum / count : depth[idx];
+    }
+  }
+  depth.set(smoothed);
+}
+
+function perceptDepth(r, g, b, mapType, depthPolarity) {
+  if (mapType === 'deepmap') {
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    return Math.max(0, Math.min(1, depthPolarity === 'black_peak' ? 1 - lum : lum));
+  }
+  const R = r / 255; const G = g / 255; const B = b / 255;
+  const max = Math.max(R, G, B); const min = Math.min(R, G, B);
+  const l = (max + min) / 2;
+  let h = 0; let s = 0;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === R) h = (G - B) / d + (G < B ? 6 : 0);
+    else if (max === G) h = (B - R) / d + 2;
+    else h = (R - G) / d + 4;
+    h /= 6;
+  }
+  let depth;
+  if (s < 0.1) { depth = depthPolarity === 'black_peak' ? 1 - l : l; }
+  else {
+    const value = h <= 0.666 ? (0.666 - h) / 0.666 : (h - 0.666) / 0.334;
+    depth = depthPolarity === 'black_peak' ? 1 - value : value;
+  }
+  return Math.max(0, Math.min(1, depth));
+}
+
+function edgeAwareBilateralFilter(src, mask, w, h, sharp) {
+  const dst = new Float32Array(w * h);
+  const spatialSigma = 1.5;
+  const rangeSigma = Math.max(0.018, 0.08 * (1.1 - sharp));
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const idx = y * w + x;
+      if (!mask[idx]) continue;
+      const center = src[idx];
+      let norm = 0; let sum = 0;
+
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const nx = x + dx; const ny = y + dy;
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+          const n = ny * w + nx;
+          if (!mask[n]) continue;
+          const range = Math.abs(center - src[n]);
+          const spatialWeight = Math.exp(-(dx * dx + dy * dy) / (2 * spatialSigma * spatialSigma));
+          const rangeWeight = Math.exp(-(range * range) / (2 * rangeSigma * rangeSigma + 1e-5));
+          const weight = spatialWeight * rangeWeight;
+          sum += src[n] * weight; norm += weight;
+        }
+      }
+      dst[idx] = norm ? sum / norm : center;
+    }
+  }
+  return dst;
+}
+
+function applyVolumeProfile(value, profile) {
+  if (profile === 'pillow') return Math.sin(value * Math.PI * 0.5);
+  if (profile === 'curved') return Math.pow(value, 0.7);
+  if (profile === 'flat') return value > 0.1 ? 0.2 + value * 0.8 : value;
+  return value;
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { OBJExporter } from 'three/addons/exporters/OBJExporter.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x121214);
+
+const camera = new THREE.PerspectiveCamera(45, 1, 0.001, 10000);
+camera.position.set(2.5, 1.8, 2.5);
+
+const renderer = new THREE.WebGLRenderer({
+  canvas: document.getElementById('canvas3d'),
+  antialias: true
+});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.05;
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.2);
+keyLight.position.set(5, 8, 5);
+scene.add(keyLight);
+const fillLight = new THREE.DirectionalLight(0x90b0ff, 0.5);
+fillLight.position.set(-5, 2, -5);
+scene.add(fillLight);
+const rimLight = new THREE.DirectionalLight(0xffffff, 0.4);
+rimLight.position.set(0, -5, 0);
+scene.add(rimLight);
+
+const grid = new THREE.GridHelper(10, 20, 0x2e2e38, 0x1e1e24);
+grid.position.y = -0.01;
+scene.add(grid);
+
+const workerBlob = new Blob([document.getElementById('workerScript').textContent], { type: 'application/javascript' });
+const meshWorker = new Worker(URL.createObjectURL(workerBlob));
+const q = id => document.getElementById(id);
+
+let imgWidth = 0, imgHeight = 0, backImgWidth = 0, backImgHeight = 0;
+let rawPixelData = null, rawBackPixelData = null, currentMesh = null;
+let refTexture = null, customTexture = null, buildInProgress = false;
+
+const previewCanvas = q('hmPreview');
+const backCanvas = q('backHmPreview');
+const texCanvas = q('texPreview');
+
+q('openButton').onclick = () => q('fileInput').click();
+q('openTexButton').onclick = () => q('textureInput').click();
+q('openBackRefButton').onclick = () => q('backFileInput').click();
+q('fileInput').onchange = e => { if (e.target.files[0]) loadHeatmapFile(e.target.files[0]); };
+q('backFileInput').onchange = e => { if (e.target.files[0]) loadBackRefFile(e.target.files[0]); };
+q('textureInput').onchange = e => { if (e.target.files[0]) loadCustomTextureFile(e.target.files[0]); };
+
+q('sideType').onchange = e => {
+  const secondary = e.target.value === 'secondary';
+  q('backRefRow').style.display = secondary ? 'flex' : 'none';
+  q('backCanvasBox').style.display = secondary ? 'block' : 'none';
+};
+
+q('bgMode').onchange = e => {
+  const key = e.target.value === 'color_key' || e.target.value === 'auto';
+  q('bgColorRow').style.display = key ? 'flex' : 'none';
+  q('bgTolRow').style.display = key ? 'flex' : 'none';
+};
+
+[
+  ['thicknessRatio', 'thickVal', v => v + '%'],
+  ['extrusionPower', 'extVal', v => v + '%'],
+  ['baseThickness', 'baseVal', v => v + '%'],
+  ['edgeTaper', 'taperVal', v => v + ' px'],
+  ['holeBridgeRadius', 'bridgeVal', v => v + ' px'],
+  ['inpaintRadius', 'inpaintVal', v => v + ' px'],
+  ['antiAliasing', 'aaVal', v => v + ' px'],
+  ['fusionRadius', 'fusionRadiusVal', v => v + ' px'],
+  ['fusionHeightTolerance', 'fusionHeightToleranceVal', v => v + '%'],
+  ['fusionSlopeTolerance', 'fusionSlopeToleranceVal', v => v + '°'],
+  ['fusionCurvatureTolerance', 'fusionCurvatureToleranceVal', v => v + '°'],
+  ['fusionContinuity', 'fusionContinuityVal', v => v + '%'],
+  ['fusionStrength', 'fusionStrengthVal', v => v + '%']
+].forEach(([input, output, format]) => {
+  q(input).addEventListener('input', e => { q(output).textContent = format(e.target.value); });
+});
+
+q('denoisePasses').addEventListener('input', e => {
+  const n = parseInt(e.target.value, 10);
+  q('denoiseVal').textContent = n + (n === 1 ? ' Pass' : ' Passes');
+});
+q('edgeSharpness').addEventListener('input', e => q('edgeVal').textContent = e.target.value + '/10');
+q('bgCutoff').addEventListener('input', e => q('bgVal').textContent = e.target.value);
+
+const fusionControlIds = [
+  'fusionRadius', 'fusionHeightTolerance', 'fusionSlopeTolerance',
+  'fusionCurvatureTolerance', 'fusionContinuity', 'fusionStrength', 'fusionPreserveDetails'
+];
+
+fusionControlIds.forEach(id => {
+  q(id).addEventListener('change', () => {
+    if (!buildInProgress && rawPixelData) buildModel();
+  });
+});
+
+q('buildButton').onclick = buildModel;
+q('exportButton').onclick = exportOBJ;
+
+q('wireframe').onchange = () => updateMaterialTexture();
+q('texMode').onchange = updateMaterialTexture;
+q('sideWallMat').onchange = e => {
+  q('sideColorRow').style.display = e.target.value === 'solid' ? 'flex' : 'none';
+  updateMaterialTexture();
+};
+q('sideColorPicker').oninput = updateMaterialTexture;
+q('texOpacity').oninput = e => {
+  q('texVal').textContent = e.target.value + '%';
+  updateMaterialTexture();
+};
+
+function hexToRgb(hex) {
+  const value = parseInt(hex.replace('#', ''), 16);
+  return { r: value >> 16 & 255, g: value >> 8 & 255, b: value & 255 };
+}
+
+function rgbToHex(r, g, b) {
+  return '#' + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+}
+
+function analyzeImageAndAutoConfigure(imageData) {
+  const data = imageData.data;
+  let totalSaturation = 0;
+  let count = 0;
+
+  for (let i = 0; i < data.length; i += 16) {
+    const r = data[i] / 255; const g = data[i + 1] / 255; const b = data[i + 2] / 255;
+    const max = Math.max(r, g, b); const min = Math.min(r, g, b);
+    if (max !== min) {
+      const d = max - min;
+      const l = (max + min) / 2;
+      const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      totalSaturation += Number.isFinite(s) ? s : 0;
+    }
+    count++;
+  }
+
+  const avgSaturation = count ? totalSaturation / count : 0;
+  q('mapType').value = avgSaturation < 0.08 ? 'deepmap' : 'heatmap';
+
+  const corners = [0, (imgWidth - 1) * 4, (imgHeight - 1) * imgWidth * 4, (imgWidth * imgHeight - 1) * 4];
+  let r = 0, g = 0, b = 0;
+  for (const i of corners) { r += data[i]; g += data[i + 1]; b += data[i + 2]; }
+
+  const bgHex = rgbToHex(Math.round(r / 4), Math.round(g / 4), Math.round(b / 4));
+  q('bgColorPicker').value = bgHex;
+  return { isGrayscale: avgSaturation < 0.08, bgHex };
+}
+
+function loadHeatmapFile(file) {
+  setStatus('Loading ' + file.name + '...');
+  const reader = new FileReader();
+  reader.onload = () => {
+    const image = new Image();
+    image.onload = () => {
+      imgWidth = image.width; imgHeight = image.height;
+      previewCanvas.width = imgWidth; previewCanvas.height = imgHeight;
+      const ctx = previewCanvas.getContext('2d', { willReadFrequently: true });
+      ctx.clearRect(0, 0, imgWidth, imgHeight);
+      ctx.drawImage(image, 0, 0);
+      const data = ctx.getImageData(0, 0, imgWidth, imgHeight);
+      rawPixelData = data.data;
+      const analysis = analyzeImageAndAutoConfigure(data);
+
+      if (refTexture) refTexture.dispose();
+      refTexture = new THREE.CanvasTexture(previewCanvas);
+      refTexture.colorSpace = THREE.SRGBColorSpace;
+      refTexture.needsUpdate = true;
+
+      setStatus(`Ready: ${imgWidth}×${imgHeight}px (${analysis.isGrayscale ? 'Grayscale Deep Map' : 'Rainbow Heatmap'}, Auto BG: ${analysis.bgHex})`);
+      q('buildButton').disabled = false; q('exportButton').disabled = true;
+      q('info').innerHTML = `
+        <div class="stat-row"><span>Source Res:</span><span class="stat-val">${imgWidth} × ${imgHeight}</span></div>
+        <div class="stat-row"><span>Detected Format:</span><span class="stat-val">${analysis.isGrayscale ? 'Grayscale Deep Map' : 'Rainbow Heatmap'}</span></div>
+        <div class="stat-row"><span>Status:</span><span class="stat-val">Ready</span></div>`;
+      if (currentMesh) updateMaterialTexture();
+    };
+    image.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function loadBackRefFile(file) {
+  setStatus('Loading back reference: ' + file.name + '...');
+  const reader = new FileReader();
+  reader.onload = () => {
+    const image = new Image();
+    image.onload = () => {
+      backImgWidth = image.width; backImgHeight = image.height;
+      backCanvas.width = backImgWidth; backCanvas.height = backImgHeight;
+      const ctx = backCanvas.getContext('2d', { willReadFrequently: true });
+      ctx.clearRect(0, 0, backImgWidth, backImgHeight);
+      ctx.drawImage(image, 0, 0);
+      rawBackPixelData = ctx.getImageData(0, 0, backImgWidth, backImgHeight).data;
+      setStatus('Back reference map ready: ' + backImgWidth + '×' + backImgHeight + ' px');
+    };
+    image.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function loadCustomTextureFile(file) {
+  setStatus('Loading custom texture: ' + file.name + '...');
+  const reader = new FileReader();
+  reader.onload = () => {
+    const image = new Image();
+    image.onload = () => {
+      texCanvas.width = image.width; texCanvas.height = image.height;
+      const ctx = texCanvas.getContext('2d');
+      ctx.clearRect(0, 0, image.width, image.height);
+      ctx.drawImage(image, 0, 0);
+      if (customTexture) customTexture.dispose();
+      customTexture = new THREE.CanvasTexture(texCanvas);
+      customTexture.colorSpace = THREE.SRGBColorSpace;
+      customTexture.needsUpdate = true;
+      q('texMode').querySelector('option[value="custom"]').disabled = false;
+      q('texMode').value = 'custom';
+      setStatus('Custom texture loaded (' + image.width + '×' + image.height + ' px)');
+      updateMaterialTexture();
+    };
+    image.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function updateMaterialTexture() {
+  if (!currentMesh) return;
+  const mode = q('texMode').value;
+  const sideStyle = q('sideWallMat').value;
+  const sideColorHex = parseInt(q('sideColorPicker').value.replace('#', ''), 16);
+  const opacity = readNumber('texOpacity', 100) / 100;
+  const isWireframe = q('wireframe').checked;
+
+  let mats = currentMesh.material;
+  let matFront = Array.isArray(mats) ? mats[0] : mats;
+  let matSide = Array.isArray(mats) ? mats[1] : null;
+
+  if (mode === 'heatmap') { matFront.map = refTexture; matFront.color.setHex(0xffffff); }
+  else if (mode === 'custom') { matFront.map = customTexture || refTexture; matFront.color.setHex(0xffffff); }
+  else { matFront.map = null; matFront.color.setHex(0xd0d4dc); }
+  matFront.needsUpdate = true;
+  if (matFront.map) { matFront.map.colorSpace = THREE.SRGBColorSpace; matFront.map.needsUpdate = true; }
+
+  matFront.opacity = opacity;
+  matFront.transparent = opacity < 1;
+  matFront.depthWrite = opacity >= 0.999;
+  matFront.wireframe = isWireframe;
+
+  if (sideStyle === 'stretch') {
+    currentMesh.material = [matFront, matFront];
+  } else {
+    if (!matSide || matSide === matFront) {
+        matSide = new THREE.MeshStandardMaterial({
+          color: sideColorHex, roughness: 0.7, metalness: 0.1,
+          transparent: opacity < 1, opacity: opacity, side: THREE.DoubleSide,
+          depthWrite: opacity >= 0.999, wireframe: isWireframe
+        });
+    } else {
+        matSide.color.setHex(sideColorHex);
+        matSide.opacity = opacity;
+        matSide.transparent = opacity < 1;
+        matSide.depthWrite = opacity >= 0.999;
+        matSide.wireframe = isWireframe;
+    }
+    currentMesh.material = [matFront, matSide];
+  }
+}
+
+function readNumber(id, fallback) {
+  const value = parseFloat(q(id).value);
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function buildModel() {
+  if (!rawPixelData || buildInProgress) return;
+
+  const data = {
+    gridMaxRes: Math.max(16, Math.round(readNumber('gridRes', 256))),
+    modelSize: readNumber('maxSize', 2),
+    thicknessRatio: readNumber('thicknessRatio', 10),
+    extrusionPower: readNumber('extrusionPower', 100),
+    baseThickness: readNumber('baseThickness', 5),
+    edgeTaper: readNumber('edgeTaper', 4),
+    bgCutoff: readNumber('bgCutoff', 20),
+    bgTargetColor: hexToRgb(q('bgColorPicker').value),
+    bgMode: q('bgMode').value,
+    fillHoles: q('fillHoles').checked,
+    holeBridgeRadius: readNumber('holeBridgeRadius', 0),
+    inpaintRadius: readNumber('inpaintRadius', 8),
+    antiAliasing: readNumber('antiAliasing', 2),
+    denoisePasses: readNumber('denoisePasses', 1),
+    edgeSharpness: readNumber('edgeSharpness', 7),
+    volumeProfile: q('volumeProfile').value,
+    mapType: q('mapType').value,
+    depthPolarity: q('depthPolarity').value,
+    invertDepth: q('invertDepth').checked,
+    sideType: q('sideType').value,
+    autoNormDepth: q('autoNormDepth').checked,
+    fusionRadius: readNumber('fusionRadius', 3),
+    fusionHeightTolerance: readNumber('fusionHeightTolerance', 12),
+    fusionSlopeTolerance: readNumber('fusionSlopeTolerance', 18),
+    fusionCurvatureTolerance: readNumber('fusionCurvatureTolerance', 22),
+    fusionContinuity: readNumber('fusionContinuity', 65),
+    fusionStrength: readNumber('fusionStrength', 75),
+    fusionPreserveDetails: q('fusionPreserveDetails').checked
+  };
+
+  if (data.sideType === 'secondary' && !rawBackPixelData) {
+    setStatus('Error: Please upload a back reference map or switch Side Type.'); return;
+  }
+
+  buildInProgress = true;
+  q('buildButton').disabled = true; q('openButton').disabled = true;
+  q('openTexButton').disabled = true; q('exportButton').disabled = true;
+  q('progressBox').style.display = 'block';
+  setProgress(20, 'Preparing depth and evaluating complete solid surface continuity...');
+  setStatus('Computing continuity-aware mesh decimation...');
+
+  const pixelsCopy = new Uint8ClampedArray(rawPixelData);
+  const backPixelsCopy = rawBackPixelData ? new Uint8ClampedArray(rawBackPixelData) : null;
+  const transfer = [pixelsCopy.buffer];
+  if (backPixelsCopy) transfer.push(backPixelsCopy.buffer);
+
+  meshWorker.postMessage({
+    pixels: pixelsCopy, backPixels: backPixelsCopy,
+    srcW: imgWidth, srcH: imgHeight,
+    backW: backImgWidth, backH: backImgHeight,
+    ...data
+  }, transfer);
+}
+
+meshWorker.onmessage = e => {
+  const {
+    positions, uvs, frontIndices, sideIndices, inpaintedPixels,
+    vertCount, triCount, gridW, gridH, fusionStats
+  } = e.data;
+
+  if (!vertCount || !triCount) {
+    setStatus('Error: Geometry generation failed. Check BG Mode or Tolerance Range.');
+    finishBuild(false); return;
+  }
+
+  setProgress(80, 'Building decimated WebGL geometry...');
+
+  if (inpaintedPixels) {
+    const ctx = previewCanvas.getContext('2d');
+    const imageData = ctx.createImageData(imgWidth, imgHeight);
+    imageData.data.set(inpaintedPixels);
+    ctx.putImageData(imageData, 0, 0);
+    if (refTexture) refTexture.needsUpdate = true;
+  }
+
+  // Map them into a single array for rendering, but maintain their length structure for materials
+  const totalTris = frontIndices.length + sideIndices.length;
+  const allIndices = new Uint32Array(totalTris);
+  allIndices.set(frontIndices, 0);
+  allIndices.set(sideIndices, frontIndices.length);
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geometry.setIndex(new THREE.BufferAttribute(allIndices, 1)); 
+  
+  // Create Multi-Materials groups! 
+  geometry.addGroup(0, frontIndices.length, 0); // Material Index 0: Front & Back Faces
+  geometry.addGroup(frontIndices.length, sideIndices.length, 1); // Material Index 1: Side walls
+  
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+
+  if (currentMesh) {
+    scene.remove(currentMesh);
+    currentMesh.geometry.dispose();
+    if (Array.isArray(currentMesh.material)) {
+        currentMesh.material.forEach(m => m.dispose());
+    } else {
+        currentMesh.material.dispose();
+    }
+    currentMesh = null;
+  }
+
+  const opacity = readNumber('texOpacity', 100) / 100;
+  const isWire = q('wireframe').checked;
+  const matFront = new THREE.MeshStandardMaterial({
+    map: null, color: 0xffffff, roughness: 0.35, metalness: 0.1,
+    transparent: opacity < 1, opacity: opacity, side: THREE.DoubleSide,
+    depthWrite: opacity >= 0.999, wireframe: isWire
+  });
+
+  const sideColorHex = parseInt(q('sideColorPicker').value.replace('#', ''), 16);
+  const matSide = new THREE.MeshStandardMaterial({
+    color: sideColorHex, roughness: 0.7, metalness: 0.1,
+    transparent: opacity < 1, opacity: opacity, side: THREE.DoubleSide,
+    depthWrite: opacity >= 0.999, wireframe: isWire
+  });
+
+  const isStretch = q('sideWallMat').value === 'stretch';
+  currentMesh = new THREE.Mesh(geometry, isStretch ? [matFront, matFront] : [matFront, matSide]);
+  scene.add(currentMesh);
+  
+  updateMaterialTexture();
+  frameModel(geometry.boundingSphere);
+
+  q('info').innerHTML = `
+    <div class="stat-row"><span>Sampling Grid:</span><span class="stat-val">${gridW} × ${gridH}</span></div>
+    <div class="stat-row"><span>Vertices After Fusion:</span><span class="stat-val">${vertCount.toLocaleString()}</span></div>
+    <div class="stat-row"><span>Triangles After Fusion:</span><span class="stat-val">${triCount.toLocaleString()}</span></div>
+    <div class="stat-row"><span>Vertices Fused:</span><span class="stat-val">${(fusionStats?.verticesFused || 0).toLocaleString()}</span></div>
+    <div class="stat-row"><span>Triangles Reduced:</span><span class="stat-val">${Math.max(0, (fusionStats?.trianglesBefore || triCount) - (fusionStats?.trianglesAfter || triCount)).toLocaleString()}</span></div>
+    <div class="stat-row"><span>Front Fusions:</span><span class="stat-val">${(fusionStats?.frontConnections || 0).toLocaleString()}</span></div>
+    <div class="stat-row"><span>Back Fusions:</span><span class="stat-val">${(fusionStats?.backConnections || 0).toLocaleString()}</span></div>`;
+
+  setStatus(`3D Reference Model Built (${triCount.toLocaleString()} polygons)`);
+  finishBuild(true);
+};
+
+function finishBuild(success) {
+  buildInProgress = false; q('buildButton').disabled = false; q('openButton').disabled = false;
+  q('openTexButton').disabled = false; q('exportButton').disabled = !success;
+  setTimeout(() => q('progressBox').style.display = 'none', 250);
+}
+
+function frameModel(sphere) {
+  if (!sphere) return;
+  const distance = sphere.radius * 2.6;
+  camera.position.set(0, distance * 0.4, distance);
+  camera.near = Math.max(sphere.radius / 100, 0.001); camera.far = Math.max(sphere.radius * 50, 1000);
+  camera.updateProjectionMatrix(); controls.target.set(0, 0, 0); controls.update();
+  grid.scale.setScalar(Math.max(sphere.radius / 2.5, 0.1));
+}
+
+function resize() {
+  const rect = q('viewport').getBoundingClientRect();
+  renderer.setSize(rect.width, rect.height, false);
+  camera.aspect = rect.width / rect.height;
+  camera.updateProjectionMatrix();
+}
+
+window.addEventListener('resize', resize); resize();
+function animate() { requestAnimationFrame(animate); controls.update(); renderer.render(scene, camera); }
+animate();
+
+function exportOBJ() {
+  if (!currentMesh) return;
+  const objText = new OBJExporter().parse(currentMesh);
+  const blob = new Blob([objText], { type: 'text/plain' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a'); link.download = 'reference_model.obj'; link.href = url;
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function setStatus(text) { q('status').textContent = text; }
+function setProgress(percent, text) { q('progressFill').style.width = percent + '%'; q('progressText').textContent = text; }
+</script>
+</body>
+</html>
+
